@@ -310,3 +310,19 @@ def test_prepared_lgd_runs_through_rff_ridge(tmp_path):
     )
     assert result.yprd.shape == (24 - window, 2, 2)
     assert np.isfinite(result.yprd).all()
+
+
+def test_full_standard_file_names(tmp_path):
+    """historical_data_YYYYQn / historical_data_time_YYYYQn pairs load like samples."""
+    _write_vintage(tmp_path, 2007, "current")
+    folder = tmp_path / "sample_2007"
+    (folder / "sample_orig_2007.txt").rename(folder / "historical_data_2007Q1.txt")
+    (folder / "sample_perf_2007.txt").rename(folder / "historical_data_time_2007Q1.txt")
+
+    pairs = find_sample_files(tmp_path)
+    assert [p.name for p in pairs[0]] == [
+        "historical_data_2007Q1.txt",
+        "historical_data_time_2007Q1.txt",
+    ]
+    sample = load_lgd_sample(tmp_path, years=[2007])
+    assert sorted(sample.features.index) == ["F07Q1REO", "F07Q1SHORT"]

@@ -26,6 +26,7 @@ forbid redistribution. Put them under `data/freddie-mac/` (gitignored).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -236,25 +237,44 @@ def resolve_freddie_dir(data_dir: Path | str | None = None) -> Path:
     return path
 
 
-def find_sample_files(data_dir: Path | str | None = None) -> list[tuple[Path, Path]]:
-    """(origination, performance) file pairs, one per vintage year, sorted.
+_FILE_KINDS = (
+    # (origination glob, performance-name candidates for a given stem suffix)
+    ("sample_orig_*.txt", "sample_orig_", ("sample_perf_", "sample_svcg_")),
+    ("historical_data_[0-9]*.txt", "historical_data_", ("historical_data_time_",)),
+)
 
-    Accepts the current names (sample_orig_YYYY.txt / sample_perf_YYYY.txt)
-    and the legacy performance name (sample_svcg_YYYY.txt), searched
-    recursively so each unzipped sample_YYYY/ folder can stay as is.
+
+def find_sample_files(data_dir: Path | str | None = None) -> list[tuple[Path, Path]]:
+    """(origination, performance) file pairs, sorted, searched recursively.
+
+    Sample files: sample_orig_YYYY.txt with sample_perf_YYYY.txt (or the
+    legacy sample_svcg_YYYY.txt). Full Standard Dataset files, one pair per
+    quarter: historical_data_YYYYQn.txt with historical_data_time_YYYYQn.txt.
+    Each unzipped folder can stay as it is.
     """
     root = resolve_freddie_dir(data_dir)
     pairs = []
-    for orig in sorted(root.rglob("sample_orig_*.txt")):
-        year = orig.stem.removeprefix("sample_orig_")
-        candidates = [orig.with_name(f"sample_{kind}_{year}.txt") for kind in ("perf", "svcg")]
-        perf = next((c for c in candidates if c.exists()), None)
-        if perf is None:
-            raise FileNotFoundError(f"no performance file next to {orig}")
-        pairs.append((orig, perf))
+    for pattern, orig_prefix, perf_prefixes in _FILE_KINDS:
+        for orig in sorted(root.rglob(pattern)):
+            suffix = orig.stem.removeprefix(orig_prefix)
+            candidates = [orig.with_name(f"{prefix}{suffix}.txt") for prefix in perf_prefixes]
+            perf = next((c for c in candidates if c.exists()), None)
+            if perf is None:
+                raise FileNotFoundError(f"no performance file next to {orig}")
+            pairs.append((orig, perf))
     if not pairs:
-        raise FileNotFoundError(f"no sample_orig_YYYY.txt files under {root}")
-    return pairs
+        raise FileNotFoundError(
+            f"no sample_orig_YYYY.txt or historical_data_YYYYQn.txt files under {root}"
+        )
+    return sorted(pairs)
+
+
+def vintage_year(path: Path) -> int:
+    """Vintage year from a SFLLD file name (first four-digit run)."""
+    match = re.search(r"(19|20)\d{2}", path.name)
+    if match is None:
+        raise ValueError(f"no vintage year in {path.name}")
+    return int(match.group(0))
 
 
 def _count_fields(path: Path) -> int:
@@ -306,17 +326,54 @@ def read_origination(path: Path | str) -> pd.DataFrame:
     return frame
 
 
-def read_performance(path: Path | str) -> tuple[pd.DataFrame, str]:
+def credit_event_loan_ids(
+    path: Path | str,
+    *,
+    credit_event_codes: Iterable[str] = CREDIT_EVENT_CODES,
+    chunksize: int = 2_000_000,
+) -> set[str]:
+    """Loans whose performance history ends in a credit event (first pass).
+
+    Reads two columns in chunks, so even a multi-GB full-dataset file costs
+    little memory; `read_performance` then loads only these loans.
+    """
+    path = Path(path)
+    _, columns = _layout_for(path, _PERFORMANCE_LAYOUTS)
+    codes = set(credit_event_codes)
+    ids: set[str] = set()
+    reader = pd.read_csv(
+        path,
+        sep="|",
+        header=None,
+        names=columns,
+        usecols=["loan_id", "zero_balance_code"],
+        dtype=str,
+        encoding="latin-1",
+        chunksize=chunksize,
+    )
+    for chunk in reader:
+        zb = chunk["zero_balance_code"].str.strip().str.zfill(2)
+        ids.update(chunk.loc[zb.isin(codes), "loan_id"])
+    return ids
+
+
+def read_performance(
+    path: Path | str,
+    *,
+    loan_ids: set[str] | None = None,
+    chunksize: int = 2_000_000,
+) -> tuple[pd.DataFrame, str]:
     """Performance file restricted to the fields this module uses.
 
     Returns the frame and the layout name ("current" or "legacy"), which
     decides the sign convention of the loss components. Non-numeric amounts
     (older files used letter codes in Net Sale Proceeds, e.g. "C" for
-    covered or "U" for unknown) become NaN.
+    covered or "U" for unknown) become NaN. With `loan_ids`, the file is
+    read in chunks and only those loans' rows are kept.
     """
     path = Path(path)
     layout, columns = _layout_for(path, _PERFORMANCE_LAYOUTS)
-    frame = pd.read_csv(
+    reader = pd.read_csv(
         path,
         sep="|",
         header=None,
@@ -324,7 +381,12 @@ def read_performance(path: Path | str) -> tuple[pd.DataFrame, str]:
         usecols=_PERF_USECOLS,
         dtype=str,
         encoding="latin-1",
+        chunksize=chunksize,
     )
+    parts = [
+        chunk if loan_ids is None else chunk[chunk["loan_id"].isin(loan_ids)] for chunk in reader
+    ]
+    frame = pd.concat(parts, ignore_index=True)
     frame["zero_balance_code"] = frame["zero_balance_code"].str.strip().str.zfill(2)
     numeric = [
         "period",
@@ -490,18 +552,25 @@ def load_lgd_sample(
     years: Iterable[int] | None = None,
     credit_event_codes: Iterable[str] = CREDIT_EVENT_CODES,
 ) -> LGDSample:
-    """Defaulted loans across all (or the given) vintage years, by resolution month."""
-    wanted = None if years is None else {str(y) for y in years}
+    """Defaulted loans across all (or the given) vintage years, by resolution month.
+
+    Works on sample files and on Full Standard Dataset files alike. Each
+    performance file is scanned twice: once for the loans that end in a
+    credit event, then for those loans' histories only, so memory scales
+    with the number of defaults rather than the file size.
+    """
+    wanted = None if years is None else {int(y) for y in years}
     orig_parts, default_parts = [], []
     for orig_path, perf_path in find_sample_files(data_dir):
-        year = orig_path.stem.removeprefix("sample_orig_")
-        if wanted is not None and year not in wanted:
+        if wanted is not None and vintage_year(orig_path) not in wanted:
             continue
-        perf, layout = read_performance(perf_path)
+        ids = credit_event_loan_ids(perf_path, credit_event_codes=credit_event_codes)
+        perf, layout = read_performance(perf_path, loan_ids=ids)
         default_parts.append(
             compute_realized_lgd(perf, layout, credit_event_codes=credit_event_codes)
         )
-        orig_parts.append(read_origination(orig_path))
+        orig = read_origination(orig_path)
+        orig_parts.append(orig[orig["loan_id"].isin(ids)])
     if not default_parts:
         raise FileNotFoundError(f"no sample files for years {sorted(wanted or [])}")
 

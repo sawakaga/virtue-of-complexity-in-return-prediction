@@ -84,6 +84,11 @@ data/freddie-mac/
   sample_2007/...
 ```
 
+The Full Standard Dataset files (`historical_data_YYYYQn.txt` with
+`historical_data_time_YYYYQn.txt`) are found the same way; each
+performance file is read in chunks, keeping only loans that end in a
+credit event, so memory scales with defaults rather than file size.
+
 Both the current layout (User Guide Release 48: origination 31 fields,
 performance 35) and the older one (32 and 32) are read; the layout is
 detected from the field count, and an unknown count fails loudly.
