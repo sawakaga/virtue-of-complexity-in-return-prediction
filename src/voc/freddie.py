@@ -137,6 +137,9 @@ _PERFORMANCE_LAYOUTS = {
 # 96 a defect settlement (loss fields are null by design).
 CREDIT_EVENT_CODES = ("02", "03", "09", "15")
 
+# Defaults with a smaller removal UPB are dropped (see compute_realized_lgd).
+MIN_DEFAULT_UPB = 1_000.0
+
 # Performance fields that the LGD and the at-default features need; reading
 # only these keeps a multi-million-row year file manageable.
 _PERF_USECOLS = [
@@ -445,6 +448,7 @@ def compute_realized_lgd(
     layout: str,
     *,
     credit_event_codes: Iterable[str] = CREDIT_EVENT_CODES,
+    min_default_upb: float = MIN_DEFAULT_UPB,
 ) -> pd.DataFrame:
     """One row per loan that ended in a credit event, with its LGD.
 
@@ -456,7 +460,11 @@ def compute_realized_lgd(
     cutoff have a null Actual Loss and incomplete components, so they are
     excluded unless every component needed for the recomputation is there.
 
-    LGD is left uncapped (it can be negative after MI and other recoveries,
+    Loans whose default UPB is below `min_default_upb` are dropped: on the
+    R48 samples a few charge-offs carry a removal UPB of cents to a few
+    hundred dollars against thousands in loss, giving LGDs up to 6.6e5.
+
+    LGD is otherwise left uncapped (it can be negative after MI and other recoveries,
     or above 1 with large expenses); clip downstream if the model needs it.
     Also returns the at-default state: the last record before disposition.
     """
@@ -474,7 +482,7 @@ def compute_realized_lgd(
     complete = terminal["net_sale_proceeds"].notna() & terminal["zero_balance_removal_upb"].notna()
     usable = disclosed.notna() | complete
     default_upb = terminal["zero_balance_removal_upb"]
-    usable &= default_upb > 0
+    usable &= default_upb >= max(min_default_upb, np.finfo(float).tiny)
 
     out = pd.DataFrame(
         {

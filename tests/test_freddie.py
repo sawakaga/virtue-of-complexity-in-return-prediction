@@ -326,3 +326,15 @@ def test_full_standard_file_names(tmp_path):
     ]
     sample = load_lgd_sample(tmp_path, years=[2007])
     assert sorted(sample.features.index) == ["F07Q1REO", "F07Q1SHORT"]
+
+
+def test_tiny_default_upb_is_dropped(layout_dir):
+    """A near-zero removal UPB would make LGD explode (seen on real samples)."""
+    root, _ = layout_dir
+    perf, layout = read_performance(find_sample_files(root)[0][1])
+    last = perf.index[perf["loan_id"] == "F06Q1REO"][-1]
+    perf.loc[last, "zero_balance_removal_upb"] = 0.19
+
+    lgd = compute_realized_lgd(perf, layout)
+    assert "F06Q1REO" not in lgd.index
+    assert "F06Q1REO" in compute_realized_lgd(perf, layout, min_default_upb=0.0).index

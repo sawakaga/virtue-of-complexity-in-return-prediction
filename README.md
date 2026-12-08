@@ -99,7 +99,12 @@ loan sale). LGD = Actual Loss / Zero Balance Removal UPB. The disclosed
 Actual Loss is used when present; otherwise it is recomputed from its
 components with the layout's sign convention. Loans with a defect
 settlement, or disposed too recently to have proceeds disclosed, are
-dropped. LGD is left uncapped.
+dropped, as are the few with a default UPB under $1,000 (their LGD
+explodes). LGD is otherwise left uncapped.
+
+On the Release 48 samples (1999–2026 vintages) this gives 19,669
+defaults with LGD, median 0.45, and the recomputed loss matches the
+disclosed Actual Loss on every loan.
 
 ```python
 from voc.freddie import load_lgd_sample, prepare_lgd_dataset
