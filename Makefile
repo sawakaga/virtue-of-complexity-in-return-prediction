@@ -1,4 +1,4 @@
-.PHONY: help install install-dev test coverage lint format clean pre-commit
+.PHONY: help install install-dev test coverage lint format clean pre-commit figures
 
 help:  ## Show this help message
 	@echo 'Usage: make [target]'
@@ -41,3 +41,6 @@ clean:  ## Clean up cache and build files
 
 bench:  ## Benchmark fit core across devices/dtypes
 	uv run python scripts/bench.py
+
+figures:  ## Draw every thesis figure and table from the latest runs
+	uv run voc report

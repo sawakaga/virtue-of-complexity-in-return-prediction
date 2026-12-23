@@ -19,7 +19,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from voc.rff import project
+from voc.core.rff import project
+from voc.splits import Splits
 
 
 def run_reference(
@@ -65,5 +66,44 @@ def run_reference(
                 beta = ztrn.T @ a
                 yprd[k, pi, li] = ztst @ beta
                 bnrm[k, pi, li] = float(beta @ beta)
+
+    return yprd, bnrm
+
+
+def run_reference_splits(
+    x: np.ndarray,
+    y: np.ndarray,
+    splits: Splits,
+    *,
+    p_grid: list[int],
+    lambdas: list[float],
+    weights: np.ndarray,
+    gamma: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Ridge WITH an unpenalized intercept, for arbitrary splits.
+
+    Deliberately not the solver's centering trick: a column of ones is added
+    to the features and only its penalty entry is set to zero, then the
+    primal normal equations are solved directly.
+    Returns predictions [test rows, nP, nL] and slope norms [S, nP, nL].
+    """
+    g_full = project(np.asarray(x, dtype=np.float64), weights, gamma=gamma)
+    n_train = splits.train_size
+    yprd = np.full((len(splits.test_rows), len(p_grid), len(lambdas)), np.nan)
+    bnrm = np.full((len(splits), len(p_grid), len(lambdas)), np.nan)
+
+    for pi, p in enumerate(p_grid):
+        g = g_full[:, : p // 2]
+        z = np.concatenate([np.cos(g), np.sin(g)], axis=1)
+        for s, (train, test) in enumerate(zip(splits.train, splits.test, strict=True)):
+            std = z[train].std(axis=0, ddof=1)
+            design = np.column_stack([np.ones(n_train), z[train] / std])
+            design_test = np.column_stack([np.ones(len(test)), z[test] / std])
+            for li, lam in enumerate(lambdas):
+                penalty = np.full(design.shape[1], lam * n_train)
+                penalty[0] = 0.0
+                coef = np.linalg.solve(design.T @ design + np.diag(penalty), design.T @ y[train])
+                yprd[splits.test_split == s, pi, li] = design_test @ coef
+                bnrm[s, pi, li] = float(coef[1:] @ coef[1:])
 
     return yprd, bnrm
