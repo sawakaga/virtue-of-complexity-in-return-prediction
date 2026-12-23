@@ -1,4 +1,4 @@
-"""Command line: `voc run <experiment>`.
+"""Command line: `voc run <experiment>`, then `voc figures <experiment>`.
 
 Each experiment is a config dataclass plus a run function; this module only
 translates flags into the config and prints where the results went.
@@ -7,11 +7,14 @@ translates flags into the config and prints where the results went.
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 from voc.constants import MAX_P, TRAINING_WINDOWS
 from voc.core.compute import ComputeConfig
 from voc.experiments.kmz import KMZConfig, run_kmz
-from voc.runs import create_run_dir
+from voc.reports.intercept import write_intercept_report
+from voc.reports.kmz import write_kmz_report
+from voc.runs import create_run_dir, find_latest, find_run_dir
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -28,6 +31,21 @@ def build_parser() -> argparse.ArgumentParser:
     kmz.add_argument("--save-predictions", action="store_true", help="also store every forecast")
     _add_run_options(kmz)
     kmz.set_defaults(handler=_run_kmz)
+
+    figures = commands.add_parser("figures", help="draw figures and tables from a stored run")
+    exhibits = figures.add_subparsers(required=True, metavar="experiment")
+    kmz = exhibits.add_parser("kmz", help="complexity curves, cumulative returns, paper table")
+    kmz.add_argument("--run-name", help="which run to draw (default: the latest)")
+    kmz.add_argument("--out-dir", default="artifacts")
+    kmz.set_defaults(handler=_figures_kmz)
+
+    intercept = exhibits.add_parser(
+        "kmz-intercept", help="Buncic's critique: intercept, linear benchmark, seed ensemble"
+    )
+    intercept.add_argument("--plain-run", help="run without intercept (default: the latest)")
+    intercept.add_argument("--intercept-run", help="run with --intercept (default: the latest)")
+    intercept.add_argument("--out-dir", default="artifacts")
+    intercept.set_defaults(handler=_figures_intercept)
     return parser
 
 
@@ -39,6 +57,7 @@ def _add_run_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--run-name", help="folder name of this run (default: date and time)")
     parser.add_argument("--device", choices=["auto", "cpu", "mps", "cuda"], default="auto")
     parser.add_argument("--dtype", choices=["auto", "float64", "float32"], default="auto")
+    parser.add_argument("--workers", type=int, default=1, help="parallel processes (CPU only)")
     parser.add_argument("--chunk-splits", type=int, default=128)
     parser.add_argument("--chunk-half-features", type=int, default=1024)
 
@@ -49,6 +68,7 @@ def _compute_config(args: argparse.Namespace) -> ComputeConfig:
         dtype=args.dtype,
         chunk_splits=args.chunk_splits,
         chunk_half_features=args.chunk_half_features,
+        workers=args.workers,
     )
 
 
@@ -64,6 +84,24 @@ def _run_kmz(args: argparse.Namespace) -> None:
     )
     run_dir = create_run_dir(args.out_dir, "kmz", config, name=args.run_name)
     for path in run_kmz(config, run_dir):
+        print(f"wrote {path}")
+
+
+def _figures_kmz(args: argparse.Namespace) -> None:
+    for path in write_kmz_report(find_run_dir(args.out_dir, "kmz", name=args.run_name)):
+        print(f"wrote {path}")
+
+
+def _figures_intercept(args: argparse.Namespace) -> None:
+    def pick(name: str | None, *, intercept: bool) -> Path:
+        if name is not None:
+            return find_run_dir(args.out_dir, "kmz", name=name)
+        return find_latest(args.out_dir, "kmz", intercept=intercept)
+
+    centered = pick(args.intercept_run, intercept=True)
+    plain = pick(args.plain_run, intercept=False)
+    # Stored with the intercept run, which exists only for this comparison.
+    for path in write_intercept_report(plain, centered, centered / "vs_no_intercept"):
         print(f"wrote {path}")
 
 

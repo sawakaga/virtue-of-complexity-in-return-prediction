@@ -49,20 +49,25 @@ uv run voc run kmz --windows 12 --seeds 2 --max-p 120
 ```
 
 Each run gets its own folder, `artifacts/kmz/<date and time>/` (or
-`--run-name`), holding `config.json` (settings and git commit) and
-`metrics_T<window>.parquet` (long format: one row per subsample × P × λ,
-columns `<metric>_mean` and percentile bands; all values **monthly**,
-annualize at reporting). Figures:
+`--run-name`), holding `config.json` (settings and git commit),
+`metrics_T<window>.parquet` (one row per subsample × P × λ, columns
+`<metric>_mean` and percentile bands) and `forecasts_T<window>.parquet`
+(forecasts averaged over seeds). Stored values are **monthly**; figures
+and tables annualize. On a CPU, `--workers 4` fits four seeds at a time.
 
-```python
-import pandas as pd
-from pathlib import Path
-from voc.plots import plot_window_metrics
+Figures and tables are drawn from stored runs, without refitting:
 
-run_dir = Path("artifacts/kmz/<run>")
-frame = pd.read_parquet(run_dir / "metrics_T120.parquet")
-plot_window_metrics(frame, out_dir=run_dir / "figures")
+```bash
+# Complexity curves, cumulative returns, comparison with KMZ's Table I
+uv run voc figures kmz
+
+# Buncic's critique: intercept vs none, linear benchmark, seed ensemble.
+# Needs two runs that differ only in --intercept.
+uv run voc figures kmz-intercept
 ```
+
+They land in the run's `figures/` (PDF) and `tables/` (CSV and LaTeX); the
+intercept comparison goes to `vs_no_intercept/` inside the intercept run.
 
 Development: `make test`, `make lint`, `make bench` (cross-device solver
 benchmark).
@@ -100,7 +105,9 @@ benchmark).
 src/voc/core/         shared engine: rff, P grid, solver, compute settings
 src/voc/splits.py     train/test splits (rolling window)
 src/voc/experiments/  one module per experiment (kmz)
-src/voc/              data, preprocess, metrics, plots, run folders, cli
+src/voc/plots/        figure functions and the thesis style
+src/voc/reports/      figures and tables from a stored run
+src/voc/              data, preprocess, metrics, run folders, cli
 tests/                pytest suite incl. GYdata.mat parity fixtures
 data/                 Goyal-Welch raw data (decimal-comma CSV) + Fama-French factors
 scripts/bench.py      cross-device benchmark

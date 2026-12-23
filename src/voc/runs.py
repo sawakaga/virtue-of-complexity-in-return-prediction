@@ -39,3 +39,34 @@ def create_run_dir(root: Path | str, experiment: str, config, *, name: str | Non
     record = {"experiment": experiment, "git_commit": git_commit(), "config": asdict(config)}
     (run_dir / CONFIG_FILE).write_text(json.dumps(record, indent=2) + "\n")
     return run_dir
+
+
+def find_run_dir(root: Path | str, experiment: str, *, name: str | None = None) -> Path:
+    """The named run, or the most recently started one."""
+    parent = Path(root) / experiment
+    if name is not None:
+        run_dir = parent / name
+        if not (run_dir / CONFIG_FILE).exists():
+            raise FileNotFoundError(f"no run named {name!r} under {parent}")
+        return run_dir
+    configs = list(parent.glob(f"*/{CONFIG_FILE}"))
+    if not configs:
+        raise FileNotFoundError(f"no runs under {parent}; start one with `voc run {experiment}`")
+    return max(configs, key=lambda path: path.stat().st_mtime).parent
+
+
+def read_config(run_dir: Path) -> dict:
+    """The config a run was started with."""
+    return json.loads((run_dir / CONFIG_FILE).read_text())["config"]
+
+
+def find_latest(root: Path | str, experiment: str, **settings) -> Path:
+    """The most recently started run whose config has these settings."""
+    configs = sorted(
+        (Path(root) / experiment).glob(f"*/{CONFIG_FILE}"), key=lambda path: path.stat().st_mtime
+    )
+    for path in reversed(configs):
+        config = read_config(path.parent)
+        if all(config.get(key) == value for key, value in settings.items()):
+            return path.parent
+    raise FileNotFoundError(f"no {experiment} run with {settings} under {Path(root) / experiment}")

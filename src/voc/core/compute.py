@@ -19,6 +19,7 @@ class ComputeConfig:
     dtype: str = "auto"  # auto | float64 | float32
     chunk_splits: int = 128
     chunk_half_features: int = 1024
+    workers: int = 1  # seeds fitted at the same time, each in its own process
 
     def solver_kwargs(self) -> dict:
         """Resolved keyword arguments for `fit_splits`."""

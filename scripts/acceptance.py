@@ -3,7 +3,7 @@
 Reads the metrics parquets of one run folder and prints, per window, at the
 least-shrunk lambda (most extreme curves): the R2 dip near c = 1 with
 recovery in the tail, and the annualized Sharpe rising with complexity.
-Also writes the paper-style figures.
+Figures: `voc figures kmz`.
 """
 
 from __future__ import annotations
@@ -13,8 +13,6 @@ import math
 from pathlib import Path
 
 import pandas as pd
-
-from voc.plots import plot_window_metrics
 
 
 def main() -> None:
@@ -48,9 +46,6 @@ def main() -> None:
             spike = near_one["bnrm_mean"].max() / max(tail["bnrm_mean"].mean(), 1e-12)
             line += f" | bnrm spike(c~1)/tail = {spike:8.1f}"
         print(line)
-
-        paths = plot_window_metrics(frame, out_dir=run_dir / "figures")
-        print(f"   figures: {', '.join(p.name for p in paths)}")
 
 
 if __name__ == "__main__":

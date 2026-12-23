@@ -1,4 +1,4 @@
-"""End-to-end tests for `voc run kmz` on a tiny grid."""
+"""End-to-end tests for `voc run kmz` and `voc figures kmz` on a tiny grid."""
 
 import json
 
@@ -81,3 +81,44 @@ def test_existing_run_is_not_overwritten(tmp_path):
     _run(tmp_path)
     with pytest.raises(FileExistsError):
         _run(tmp_path)
+
+
+def test_seed_averaged_forecast_is_stored(tmp_path):
+    run_dir = _run(tmp_path, "--save-predictions", seeds=2)
+
+    mean = pd.read_parquet(run_dir / "forecasts_T12.parquet")
+    seeds = [
+        pd.read_parquet(run_dir / "predictions" / f"T12_seed{seed}.parquet") for seed in (1, 2)
+    ]
+    np.testing.assert_allclose(mean["yprd_mean"], (seeds[0]["yprd"] + seeds[1]["yprd"]) / 2)
+    pd.testing.assert_series_equal(mean["y_true"], seeds[0]["y_true"])
+
+
+def test_parallel_workers_give_the_same_metrics(tmp_path):
+    serial = pd.read_parquet(_run(tmp_path, name="serial", seeds=2) / "metrics_T12.parquet")
+    parallel = pd.read_parquet(
+        _run(tmp_path, "--workers", "2", name="parallel", seeds=2) / "metrics_T12.parquet"
+    )
+
+    pd.testing.assert_frame_equal(serial, parallel, rtol=1e-6)
+
+
+def test_figures_kmz_draws_the_latest_run(tmp_path):
+    _run(tmp_path, name="older")
+    latest = _run(tmp_path, name="newer")
+    main(["figures", "kmz", "--out-dir", str(tmp_path)])
+
+    names = {path.name for path in (latest / "figures").glob("*.pdf")}
+    assert names == {
+        "r2_T12.pdf",
+        "sr_T12.pdf",
+        "bnrm_T12.pdf",
+        "alpha_t_T12.pdf",
+        "cumulative_returns_T12.pdf",
+    }
+    assert not (tmp_path / "kmz" / "older" / "figures").exists()
+
+
+def test_figures_without_a_run_fail_with_a_hint(tmp_path):
+    with pytest.raises(FileNotFoundError, match="voc run kmz"):
+        main(["figures", "kmz", "--out-dir", str(tmp_path)])
