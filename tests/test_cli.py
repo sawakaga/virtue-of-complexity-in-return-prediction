@@ -1,22 +1,32 @@
-"""Tests for the multi-seed CLI driver."""
+"""End-to-end tests for `voc run kmz` on a tiny grid."""
+
+import json
 
 import numpy as np
 import pandas as pd
+import pytest
 
-from voc.cli import main, parse_args
+from voc.cli import main
 from voc.constants import LAMBDA_GRID, TRAINING_WINDOWS
-from voc.grids import plist
+from voc.core.grids import plist
+from voc.experiments.kmz import KMZConfig
 
 
-def test_parse_args_defaults():
-    args = parse_args([])
+def _run(tmp_path, *flags, name="test", max_p=24, seeds=1):
+    main(
+        ["run", "kmz", "--windows", "12", "--seeds", str(seeds), "--max-p", str(max_p)]
+        + ["--out-dir", str(tmp_path), "--run-name", name, *flags]
+    )
+    return tmp_path / "kmz" / name
 
-    assert args.windows == TRAINING_WINDOWS
-    assert args.n_seeds == 10
-    assert args.first_seed == 1
-    assert args.device == "auto"
-    assert args.dtype == "auto"
-    assert not args.save_predictions
+
+def test_config_defaults_follow_the_paper():
+    config = KMZConfig()
+
+    assert list(config.windows) == TRAINING_WINDOWS
+    assert list(config.lambdas) == LAMBDA_GRID
+    assert not config.intercept
+    assert list(KMZConfig(n_seeds=3, first_seed=5).seeds) == [5, 6, 7]
 
 
 def test_plist_clips_to_small_max_p_for_smoke_runs():
@@ -30,53 +40,44 @@ def test_plist_clips_to_small_max_p_for_smoke_runs():
     assert 2 in grid and 12 in grid and 16 in grid
 
 
-def test_main_smoke_run_writes_metrics_parquet(tmp_path):
-    main(
-        [
-            "--windows",
-            "12",
-            "--n-seeds",
-            "2",
-            "--max-p",
-            "120",
-            "--out-dir",
-            str(tmp_path),
-        ]
-    )
+def test_run_kmz_writes_metrics_and_config(tmp_path):
+    run_dir = _run(tmp_path, max_p=120, seeds=2)
 
-    out = tmp_path / "metrics_T12.parquet"
-    assert out.exists()
-    frame = pd.read_parquet(out)
-
-    grid = plist(12, max_p=120)
+    frame = pd.read_parquet(run_dir / "metrics_T12.parquet")
     subsamples = frame["subsample"].unique()
-    assert len(frame) == len(grid) * len(LAMBDA_GRID) * len(subsamples)
+    assert len(frame) == len(plist(12, max_p=120)) * len(LAMBDA_GRID) * len(subsamples)
     assert "full" in subsamples and "1975-2020" in subsamples
     assert (frame["n_seeds"] == 2).all()
     assert {"sr_mean", "r2_mean", "alpha_t_mean", "sr_p2_5", "window"} <= set(frame.columns)
     assert (frame["window"] == 12).all()
     assert np.isfinite(frame["sr_mean"]).all()
 
+    record = json.loads((run_dir / "config.json").read_text())
+    assert record["experiment"] == "kmz"
+    assert record["config"]["n_seeds"] == 2
+    assert record["config"]["max_p"] == 120
+    assert not record["config"]["intercept"]
 
-def test_main_save_predictions_writes_per_seed_parquet(tmp_path):
-    main(
-        [
-            "--windows",
-            "12",
-            "--n-seeds",
-            "1",
-            "--max-p",
-            "24",
-            "--out-dir",
-            str(tmp_path),
-            "--save-predictions",
-        ]
+
+def test_save_predictions_writes_per_seed_parquet(tmp_path):
+    run_dir = _run(tmp_path, "--save-predictions")
+
+    frame = pd.read_parquet(run_dir / "predictions" / "T12_seed1.parquet")
+    assert {"date", "p", "lam", "yprd", "bnrm", "y_true"} <= set(frame.columns)
+    # Months x grid x lambdas rows, long format.
+    assert len(frame) % (len(plist(12, max_p=24)) * len(LAMBDA_GRID)) == 0
+
+
+def test_intercept_flag_reaches_the_solver(tmp_path):
+    plain = pd.read_parquet(_run(tmp_path, name="plain") / "metrics_T12.parquet")
+    centered = pd.read_parquet(
+        _run(tmp_path, "--intercept", name="intercept") / "metrics_T12.parquet"
     )
 
-    pred_file = tmp_path / "predictions" / "T12_seed1.parquet"
-    assert pred_file.exists()
-    frame = pd.read_parquet(pred_file)
-    assert {"date", "p", "lam", "yprd", "bnrm", "y_true"} <= set(frame.columns)
-    # K windows x grid x lambdas rows, long format.
-    grid = plist(12, max_p=24)
-    assert len(frame) % (len(grid) * len(LAMBDA_GRID)) == 0
+    assert not np.allclose(plain["r2_mean"], centered["r2_mean"])
+
+
+def test_existing_run_is_not_overwritten(tmp_path):
+    _run(tmp_path)
+    with pytest.raises(FileExistsError):
+        _run(tmp_path)

@@ -47,6 +47,9 @@ dev = [
     "jupyter>=1.0.0",
 ]
 
+[project.scripts]
+voc = "voc.cli:main"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

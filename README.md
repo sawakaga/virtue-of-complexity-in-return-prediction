@@ -36,26 +36,32 @@ oracle.
 uv sync --extra dev
 
 # Full run: all three windows, 10 seeds, auto device (CUDA > MPS > CPU)
-uv run python -m voc.cli
+uv run voc run kmz
 
 # Custom: one window, more seeds, raw prediction dump
-uv run python -m voc.cli --windows 120 --n-seeds 100 --save-predictions
+uv run voc run kmz --windows 120 --seeds 100 --save-predictions
+
+# With an unpenalized intercept (KMZ fit without one)
+uv run voc run kmz --intercept
 
 # Smoke run (seconds)
-uv run python -m voc.cli --windows 12 --n-seeds 2 --max-p 120
+uv run voc run kmz --windows 12 --seeds 2 --max-p 120
 ```
 
-Outputs land in `artifacts/metrics_T<window>.parquet` (long format: one
-row per subsample × P × λ, columns `<metric>_mean` and percentile bands;
-all values **monthly** — annualize at reporting). Figures:
+Each run gets its own folder, `artifacts/kmz/<date and time>/` (or
+`--run-name`), holding `config.json` (settings and git commit) and
+`metrics_T<window>.parquet` (long format: one row per subsample × P × λ,
+columns `<metric>_mean` and percentile bands; all values **monthly**,
+annualize at reporting). Figures:
 
 ```python
 import pandas as pd
 from pathlib import Path
 from voc.plots import plot_window_metrics
 
-frame = pd.read_parquet("artifacts/metrics_T120.parquet")
-plot_window_metrics(frame, out_dir=Path("artifacts/figures"))
+run_dir = Path("artifacts/kmz/<run>")
+frame = pd.read_parquet(run_dir / "metrics_T120.parquet")
+plot_window_metrics(frame, out_dir=run_dir / "figures")
 ```
 
 Development: `make test`, `make lint`, `make bench` (cross-device solver
@@ -63,6 +69,12 @@ benchmark).
 
 ## Engineering notes
 
+- The solver takes a list of (training rows, test rows) splits
+  (`voc/splits.py`). KMZ's rolling window is one generator of such splits;
+  cross-validation folds are another. All training sets have equal size so
+  they can be factorized in one batch.
+- The optional intercept is unpenalized: target and features are centered by
+  their training means and the target mean is added back to the forecast.
 - The solver works entirely in T-space (dual/representer form): the
   within-window standardized Gram is block-additive over features, so the
   P grid is swept incrementally — each feature's matmul happens exactly
@@ -80,14 +92,17 @@ benchmark).
 | RNG stream differs from MATLAB `rng(s); randn` | Not bit-reproducible from NumPy/torch; parity is established by injecting identical W in tests. Cross-seed averages are the comparable object. |
 | `bm` differs after 2009-03, `ntis` slightly | Goyal-Welch restated values between data vintages (we use the 2024 vintage; GYdata.mat is ~2021). Pre-revision parity is exact. |
 | Sample extends to 2024-12 | GYdata stops 2020-12; subsample metrics (1926–2020 etc.) remain comparable. |
-| Default 10 seeds vs the paper's 1000 | Compute budget; `--n-seeds 1000` reproduces the protocol on a bigger machine. |
+| Default 10 seeds vs the paper's 1000 | Compute budget; `--seeds 1000` reproduces the protocol on a bigger machine. |
 
 ## Layout
 
 ```
-src/voc/          package (data, preprocess, grids, rff, solver, metrics, plots, device, cli)
-tests/            pytest suite incl. GYdata.mat parity fixtures
-data/             Goyal-Welch raw data (decimal-comma CSV) + Fama-French factors
-scripts/bench.py  cross-device benchmark
-archive/          earlier exploratory implementations
+src/voc/core/         shared engine: rff, P grid, solver, compute settings
+src/voc/splits.py     train/test splits (rolling window)
+src/voc/experiments/  one module per experiment (kmz)
+src/voc/              data, preprocess, metrics, plots, run folders, cli
+tests/                pytest suite incl. GYdata.mat parity fixtures
+data/                 Goyal-Welch raw data (decimal-comma CSV) + Fama-French factors
+scripts/bench.py      cross-device benchmark
+archive/              earlier exploratory implementations
 ```
