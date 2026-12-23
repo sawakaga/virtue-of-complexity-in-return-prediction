@@ -6,6 +6,7 @@ import pytest
 
 from tests.freddie_files import write_vintage
 from tests.lgd_sample import synthetic_defaults
+from voc.cli import main
 from voc.freddie import MACRO_FEATURES, design_matrix
 from voc.lgd_data import build_defaults_cache, read_defaults
 from voc.macro import (
@@ -153,3 +154,20 @@ def test_eda_adds_the_macro_figure(tmp_path):
     defaults = add_macro(synthetic_defaults().assign(first_payment_date=200001), *_macro())
     names = {path.name for path in write_lgd_eda(defaults, tmp_path)}
     assert "lgd_macro_drivers.pdf" in names
+
+
+def test_saved_source_files_become_the_stored_tables(tmp_path):
+    (tmp_path / "hpi.csv").write_text("TX,2005,1,150.5\nTX,2005,2,152\n")
+    (tmp_path / "bls.txt").write_text(
+        "series_id\tyear\tperiod\tvalue\tfootnote_codes\n"
+        "LASST480000000000003           \t2005\tM02\t         5.9\t\n"
+    )
+
+    main(
+        ["data", "macro", "--unemployment-file", str(tmp_path / "bls.txt")]
+        + ["--hpi-file", str(tmp_path / "hpi.csv"), "--macro-dir", str(tmp_path / "macro")]
+    )
+
+    hpi, unemployment = read_macro(tmp_path / "macro")
+    assert hpi["hpi"].tolist() == [150.5, 152.0]
+    assert unemployment.iloc[0].tolist() == ["TX", 200502, 5.9]

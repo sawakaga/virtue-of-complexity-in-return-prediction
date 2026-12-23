@@ -88,22 +88,32 @@ def resolve_macro_dir(macro_dir: Path | str | None = None) -> Path:
     return Path(macro_dir) if macro_dir is not None else project_root() / "data" / "macro"
 
 
-def download_macro(macro_dir: Path | str | None = None) -> list[Path]:
-    """Fetch both sources and store them as tidy CSV files."""
+def prepare_macro(
+    unemployment_file: Path | str,
+    *,
+    hpi_file: Path | str | None = None,
+    macro_dir: Path | str | None = None,
+) -> list[Path]:
+    """Store both sources as tidy CSV files.
+
+    BLS does not allow scripted downloads, so its file is saved by hand from
+    UNEMPLOYMENT_URL. House prices are downloaded unless a file is given.
+    """
+    # Parse both before writing, so that a wrong file leaves nothing half done.
+    unemployment = parse_unemployment(Path(unemployment_file).read_text(encoding="utf-8"))
+    hpi = parse_hpi(Path(hpi_file).read_text(encoding="utf-8") if hpi_file else _download(HPI_URL))
+
     folder = resolve_macro_dir(macro_dir)
     folder.mkdir(parents=True, exist_ok=True)
-    written = []
-    for url, parse, name in [
-        (HPI_URL, parse_hpi, HPI_FILE),
-        (UNEMPLOYMENT_URL, parse_unemployment, UNEMPLOYMENT_FILE),
-    ]:
-        # BLS refuses requests without a browser-like agent string.
-        request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(request, timeout=120) as response:
-            text = response.read().decode("utf-8")
-        parse(text).to_csv(folder / name, index=False)
-        written.append(folder / name)
-    return written
+    hpi.to_csv(folder / HPI_FILE, index=False)
+    unemployment.to_csv(folder / UNEMPLOYMENT_FILE, index=False)
+    return [folder / HPI_FILE, folder / UNEMPLOYMENT_FILE]
+
+
+def _download(url: str) -> str:
+    request = urllib.request.Request(url, headers={"User-Agent": "voc-research-script"})
+    with urllib.request.urlopen(request, timeout=120) as response:
+        return response.read().decode("utf-8")
 
 
 def read_macro(macro_dir: Path | str | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:

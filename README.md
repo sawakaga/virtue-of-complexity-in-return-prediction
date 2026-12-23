@@ -131,7 +131,9 @@ features = design_matrix(defaults)                 # numeric features, gaps left
 ## LGD experiments
 
 ```bash
-uv run voc data macro            # state house prices (FHFA) and unemployment (BLS)
+# State house prices (FHFA, downloaded) and unemployment. BLS refuses scripts, so save
+# https://download.bls.gov/pub/time.series/la/la.data.3.AllStatesS in a browser first.
+uv run voc data macro --unemployment-file ~/Downloads/la.data.3.AllStatesS
 uv run voc data lgd              # raw files -> one cached table of defaults
 uv run voc figures lgd-eda       # exploratory figures; prints a cutoff for --last-default
 

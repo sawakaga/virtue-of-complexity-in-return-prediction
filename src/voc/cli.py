@@ -20,7 +20,7 @@ from voc.experiments.lgd_robustness import (
     run_lgd_robustness,
 )
 from voc.lgd_data import build_defaults_cache, propose_default_cutoff, read_defaults
-from voc.macro import download_macro
+from voc.macro import UNEMPLOYMENT_URL, prepare_macro
 from voc.reports.intercept import write_intercept_report
 from voc.reports.kmz import write_kmz_report
 from voc.reports.lgd import write_lgd_intercept_report, write_lgd_report
@@ -42,7 +42,13 @@ def build_parser() -> argparse.ArgumentParser:
     lgd.add_argument("--macro-dir", help="folder with the macro files (default: data/macro)")
     lgd.add_argument("--without-macro", action="store_true", help="leave the macro variables out")
     lgd.set_defaults(handler=_data_lgd)
-    macro = datasets.add_parser("macro", help="download state house prices and unemployment")
+    macro = datasets.add_parser("macro", help="state house prices and unemployment")
+    macro.add_argument(
+        "--unemployment-file",
+        required=True,
+        help=f"saved in a browser from {UNEMPLOYMENT_URL}; BLS refuses scripts",
+    )
+    macro.add_argument("--hpi-file", help="saved FHFA state file (default: download it)")
     macro.add_argument("--macro-dir", help="where to store them (default: data/macro)")
     macro.set_defaults(handler=_data_macro)
 
@@ -285,7 +291,9 @@ def _data_lgd(args: argparse.Namespace) -> None:
 
 
 def _data_macro(args: argparse.Namespace) -> None:
-    for path in download_macro(args.macro_dir):
+    for path in prepare_macro(
+        args.unemployment_file, hpi_file=args.hpi_file, macro_dir=args.macro_dir
+    ):
         print(f"wrote {path}")
 
 
