@@ -351,3 +351,39 @@ def plot_bucket_bias(metrics: pd.DataFrame, buckets: list[str], *, n_train: int,
         ax.set_ylabel("Mean forecast minus realized")
         fig.legend(title=r"Ridge penalty $\lambda$", loc="outside right center")
     return fig
+
+
+def plot_against_benchmarks(
+    curves: pd.DataFrame,
+    benchmarks: pd.Series,
+    metric: str,
+    *,
+    n_train: int,
+    lambdas: list[float],
+    label: str,
+    ylim: tuple[float | None, float | None] = (None, None),
+) -> Figure:
+    """RFF-ridge across complexity, with every benchmark as a horizontal line.
+
+    `curves` has columns p, lam and <metric>_mean; `benchmarks` maps a model
+    name to its value of the same metric.
+    """
+    shades = ordinal_colors(lambdas)
+    # Blue belongs to RFF-ridge; dash patterns separate the lines in print.
+    others = [MUTED, *CATEGORICAL[1:]]
+    dashes = ["--", "-.", (0, (1, 1)), (0, (5, 1)), (0, (3, 1, 1, 1)), (0, (8, 3))]
+    with plt.rc_context(THESIS_STYLE):
+        fig, ax = plt.subplots(figsize=(TEXT_WIDTH, 4.0))
+        for lam in lambdas:
+            curve = curves[curves["lam"] == lam].sort_values("p")
+            name = rf"RFF-ridge, $\lambda =$ {power_label(lam)}"
+            ax.plot(curve["p"] / n_train, curve[f"{metric}_mean"], color=shades[lam], label=name)
+        for (name, value), color, dash in zip(benchmarks.items(), others, dashes, strict=False):
+            ax.axhline(value, color=color, linestyle=dash, linewidth=1.2, label=name)
+        ax.axvline(1.0, color=MUTED, linestyle=":", linewidth=1)
+        ax.set_xscale("log")
+        ax.set_ylim(*ylim)
+        ax.set_xlabel(r"Complexity $c = P/N$" + f"  ($N = {n_train}$)")
+        ax.set_ylabel(label)
+        fig.legend(loc="outside upper center", ncols=3)
+    return fig

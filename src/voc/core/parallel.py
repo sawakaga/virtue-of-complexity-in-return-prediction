@@ -31,7 +31,13 @@ def map_seeds(
         max_workers=workers,
         # fork is unsafe once torch has started its thread pool.
         mp_context=multiprocessing.get_context("spawn"),
-        initializer=torch.set_num_threads,
+        initializer=_limit_threads,
         initargs=(threads,),
     ) as pool:
         yield from pool.map(fit, seeds)
+
+
+def _limit_threads(threads: int) -> None:
+    """Keep the workers together at one thread per core."""
+    torch.set_num_threads(threads)
+    os.environ["OMP_NUM_THREADS"] = str(threads)  # for libraries not loaded yet (scikit-learn)

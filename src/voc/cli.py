@@ -13,12 +13,20 @@ from voc.constants import MAX_P, TRAINING_WINDOWS
 from voc.core.compute import ComputeConfig
 from voc.experiments.kmz import KMZConfig, run_kmz
 from voc.experiments.lgd import LGDConfig, run_lgd
+from voc.experiments.lgd_benchmarks import run_lgd_benchmarks
+from voc.experiments.lgd_robustness import (
+    median_default_date,
+    robustness_variants,
+    run_lgd_robustness,
+)
 from voc.lgd_data import build_defaults_cache, propose_default_cutoff, read_defaults
 from voc.macro import download_macro
 from voc.reports.intercept import write_intercept_report
 from voc.reports.kmz import write_kmz_report
 from voc.reports.lgd import write_lgd_intercept_report, write_lgd_report
+from voc.reports.lgd_benchmarks import write_lgd_benchmark_report
 from voc.reports.lgd_eda import write_lgd_eda
+from voc.reports.lgd_robustness import write_lgd_robustness_report
 from voc.runs import create_run_dir, find_latest, find_run_dir
 
 
@@ -54,6 +62,23 @@ def build_parser() -> argparse.ArgumentParser:
     _add_run_options(lgd)
     lgd.set_defaults(handler=_run_lgd)
 
+    robust = experiments.add_parser(
+        "lgd-robustness", help="LGD out of time and with a logit target, next to the main design"
+    )
+    _add_lgd_options(robust)
+    robust.add_argument(
+        "--cutoff", type=int, help="yyyymm of the out-of-time split (default: median default month)"
+    )
+    _add_run_options(robust)
+    robust.set_defaults(handler=_run_lgd_robustness)
+
+    benchmarks = experiments.add_parser(
+        "lgd-benchmarks", help="standard LGD models on the same loans as `voc run lgd`"
+    )
+    _add_lgd_options(benchmarks)
+    _add_run_options(benchmarks)
+    benchmarks.set_defaults(handler=_run_lgd_benchmarks)
+
     figures = commands.add_parser("figures", help="draw figures and tables from a stored run")
     exhibits = figures.add_subparsers(required=True, metavar="experiment")
     kmz = exhibits.add_parser("kmz", help="complexity curves, cumulative returns, paper table")
@@ -73,6 +98,17 @@ def build_parser() -> argparse.ArgumentParser:
     lgd.add_argument("--run-name", help="which run to draw (default: the latest)")
     lgd.add_argument("--out-dir", default="artifacts")
     lgd.set_defaults(handler=_figures_lgd)
+
+    robust = exhibits.add_parser("lgd-robustness", help="redraw a stored robustness run")
+    robust.add_argument("--run-name", help="which run to draw (default: the latest)")
+    robust.add_argument("--out-dir", default="artifacts")
+    robust.set_defaults(handler=_figures_lgd_robustness)
+
+    benchmarks = exhibits.add_parser("lgd-benchmarks", help="RFF-ridge against standard models")
+    benchmarks.add_argument("--run-name", help="benchmark run to draw (default: the latest)")
+    benchmarks.add_argument("--curve-run", help="`voc run lgd` run to draw (default: the latest)")
+    benchmarks.add_argument("--out-dir", default="artifacts")
+    benchmarks.set_defaults(handler=_figures_lgd_benchmarks)
 
     intercept = exhibits.add_parser("lgd-intercept", help="LGD with and without the intercept")
     intercept.add_argument("--plain-run", help="run with --no-intercept (default: the latest)")
@@ -158,6 +194,27 @@ def _run_lgd(args: argparse.Namespace) -> None:
         print(f"wrote {path}")
 
 
+def _run_lgd_robustness(args: argparse.Namespace) -> None:
+    config = _lgd_config(args)
+    cutoff = args.cutoff or median_default_date(config)
+    variants = robustness_variants(config, cutoff=cutoff)
+    # The out-of-time config is the one that also records the cutoff.
+    run_dir = create_run_dir(
+        args.out_dir, "lgd-robustness", variants["out_of_time"], name=args.run_name
+    )
+    for path in run_lgd_robustness(variants, run_dir) + write_lgd_robustness_report(run_dir):
+        print(f"wrote {path}")
+
+
+def _run_lgd_benchmarks(args: argparse.Namespace) -> None:
+    config = _lgd_config(args)
+    run_dir = create_run_dir(args.out_dir, "lgd-benchmarks", config, name=args.run_name)
+    written = run_lgd_benchmarks(config, run_dir)
+    for path in written + write_lgd_benchmark_report(run_dir, curve_run=None):
+        print(f"wrote {path}")
+    print("draw the figures with `voc figures lgd-benchmarks`")
+
+
 def _figures_kmz(args: argparse.Namespace) -> None:
     for path in write_kmz_report(find_run_dir(args.out_dir, "kmz", name=args.run_name)):
         print(f"wrote {path}")
@@ -165,6 +222,22 @@ def _figures_kmz(args: argparse.Namespace) -> None:
 
 def _figures_lgd(args: argparse.Namespace) -> None:
     for path in write_lgd_report(find_run_dir(args.out_dir, "lgd", name=args.run_name)):
+        print(f"wrote {path}")
+
+
+def _figures_lgd_robustness(args: argparse.Namespace) -> None:
+    run_dir = find_run_dir(args.out_dir, "lgd-robustness", name=args.run_name)
+    for path in write_lgd_robustness_report(run_dir):
+        print(f"wrote {path}")
+
+
+def _figures_lgd_benchmarks(args: argparse.Namespace) -> None:
+    run_dir = find_run_dir(args.out_dir, "lgd-benchmarks", name=args.run_name)
+    if args.curve_run is not None:
+        curve_run = find_run_dir(args.out_dir, "lgd", name=args.curve_run)
+    else:
+        curve_run = find_latest(args.out_dir, "lgd", intercept=True)
+    for path in write_lgd_benchmark_report(run_dir, curve_run):
         print(f"wrote {path}")
 
 
