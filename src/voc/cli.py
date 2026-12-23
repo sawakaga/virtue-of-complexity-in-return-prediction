@@ -12,10 +12,12 @@ from pathlib import Path
 from voc.constants import MAX_P, TRAINING_WINDOWS
 from voc.core.compute import ComputeConfig
 from voc.experiments.kmz import KMZConfig, run_kmz
+from voc.experiments.lgd import LGDConfig, run_lgd
 from voc.lgd_data import build_defaults_cache, propose_default_cutoff, read_defaults
 from voc.macro import download_macro
 from voc.reports.intercept import write_intercept_report
 from voc.reports.kmz import write_kmz_report
+from voc.reports.lgd import write_lgd_intercept_report, write_lgd_report
 from voc.reports.lgd_eda import write_lgd_eda
 from voc.runs import create_run_dir, find_latest, find_run_dir
 
@@ -46,6 +48,12 @@ def build_parser() -> argparse.ArgumentParser:
     _add_run_options(kmz)
     kmz.set_defaults(handler=_run_kmz)
 
+    lgd = experiments.add_parser("lgd", help="loss given default, 5-fold cross-validation")
+    _add_lgd_options(lgd)
+    lgd.add_argument("--no-intercept", action="store_true", help="KMZ's model, for comparison")
+    _add_run_options(lgd)
+    lgd.set_defaults(handler=_run_lgd)
+
     figures = commands.add_parser("figures", help="draw figures and tables from a stored run")
     exhibits = figures.add_subparsers(required=True, metavar="experiment")
     kmz = exhibits.add_parser("kmz", help="complexity curves, cumulative returns, paper table")
@@ -61,11 +69,48 @@ def build_parser() -> argparse.ArgumentParser:
     intercept.add_argument("--out-dir", default="artifacts")
     intercept.set_defaults(handler=_figures_intercept)
 
+    lgd = exhibits.add_parser("lgd", help="redraw the figures and table of a stored LGD run")
+    lgd.add_argument("--run-name", help="which run to draw (default: the latest)")
+    lgd.add_argument("--out-dir", default="artifacts")
+    lgd.set_defaults(handler=_figures_lgd)
+
+    intercept = exhibits.add_parser("lgd-intercept", help="LGD with and without the intercept")
+    intercept.add_argument("--plain-run", help="run with --no-intercept (default: the latest)")
+    intercept.add_argument("--intercept-run", help="run with intercept (default: the latest)")
+    intercept.add_argument("--out-dir", default="artifacts")
+    intercept.set_defaults(handler=_figures_lgd_intercept)
+
     eda = exhibits.add_parser("lgd-eda", help="exploratory figures of the defaulted loans")
     eda.add_argument("--data-dir", help="folder with the raw files (default: data/freddie-mac)")
     eda.add_argument("--out-dir", default="artifacts")
     eda.set_defaults(handler=_figures_lgd_eda)
     return parser
+
+
+def _add_lgd_options(parser: argparse.ArgumentParser) -> None:
+    """Flags every LGD experiment has: which loans, how many, how large a model."""
+    defaults = LGDConfig()
+    parser.add_argument(
+        "--train-sizes", type=int, nargs="+", default=defaults.train_sizes, help="N, loans per fit"
+    )
+    parser.add_argument("--max-p", type=int, default=MAX_P)
+    parser.add_argument("--bandwidth", type=float, default=defaults.bandwidth)
+    parser.add_argument("--last-default", type=int, help="leave out defaults after this yyyymm")
+    parser.add_argument("--data-dir", help="folder with the raw files (default: data/freddie-mac)")
+
+
+def _lgd_config(args: argparse.Namespace, **settings) -> LGDConfig:
+    return LGDConfig(
+        train_sizes=tuple(args.train_sizes),
+        n_seeds=args.seeds,
+        first_seed=args.first_seed,
+        max_p=args.max_p,
+        bandwidth=args.bandwidth,
+        last_default=args.last_default,
+        data_dir=args.data_dir,
+        compute=_compute_config(args),
+        **settings,
+    )
 
 
 def _add_run_options(parser: argparse.ArgumentParser) -> None:
@@ -106,21 +151,45 @@ def _run_kmz(args: argparse.Namespace) -> None:
         print(f"wrote {path}")
 
 
+def _run_lgd(args: argparse.Namespace) -> None:
+    config = _lgd_config(args, intercept=not args.no_intercept)
+    run_dir = create_run_dir(args.out_dir, "lgd", config, name=args.run_name)
+    for path in run_lgd(config, run_dir) + write_lgd_report(run_dir):
+        print(f"wrote {path}")
+
+
 def _figures_kmz(args: argparse.Namespace) -> None:
     for path in write_kmz_report(find_run_dir(args.out_dir, "kmz", name=args.run_name)):
         print(f"wrote {path}")
 
 
-def _figures_intercept(args: argparse.Namespace) -> None:
+def _figures_lgd(args: argparse.Namespace) -> None:
+    for path in write_lgd_report(find_run_dir(args.out_dir, "lgd", name=args.run_name)):
+        print(f"wrote {path}")
+
+
+def _intercept_pair(args: argparse.Namespace, experiment: str) -> tuple[Path, Path]:
+    """The run without and the run with intercept: named ones, or the latest."""
+
     def pick(name: str | None, *, intercept: bool) -> Path:
         if name is not None:
-            return find_run_dir(args.out_dir, "kmz", name=name)
-        return find_latest(args.out_dir, "kmz", intercept=intercept)
+            return find_run_dir(args.out_dir, experiment, name=name)
+        return find_latest(args.out_dir, experiment, intercept=intercept)
 
-    centered = pick(args.intercept_run, intercept=True)
-    plain = pick(args.plain_run, intercept=False)
+    return pick(args.plain_run, intercept=False), pick(args.intercept_run, intercept=True)
+
+
+def _figures_intercept(args: argparse.Namespace) -> None:
+    plain, centered = _intercept_pair(args, "kmz")
     # Stored with the intercept run, which exists only for this comparison.
     for path in write_intercept_report(plain, centered, centered / "vs_no_intercept"):
+        print(f"wrote {path}")
+
+
+def _figures_lgd_intercept(args: argparse.Namespace) -> None:
+    plain, centered = _intercept_pair(args, "lgd")
+    # Here the run without intercept is the one made for the comparison.
+    for path in write_lgd_intercept_report(plain, centered, plain / "vs_intercept"):
         print(f"wrote {path}")
 
 

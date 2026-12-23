@@ -1,9 +1,12 @@
 """A made-up table of defaulted loans with the columns of `load_defaults`."""
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
 from voc.freddie import add_months
+from voc.lgd_data import CACHE_FILE
 
 
 def synthetic_defaults(n: int = 600, seed: int = 0) -> pd.DataFrame:
@@ -60,3 +63,11 @@ def synthetic_defaults(n: int = 600, seed: int = 0) -> pd.DataFrame:
     table["loan_id"] = [f"L{i:05d}" for i in range(n)]
     order = ["resolution_date", "loan_id"]
     return table.sort_values(order).set_index("loan_id")
+
+
+def write_synthetic_cache(data_dir: Path, n: int = 600, seed: int = 0) -> Path:
+    """Store the made-up loans where `read_defaults` looks for the real ones."""
+    path = data_dir / CACHE_FILE
+    path.parent.mkdir(parents=True)
+    synthetic_defaults(n, seed).to_parquet(path)
+    return data_dir

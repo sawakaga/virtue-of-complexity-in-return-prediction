@@ -1,6 +1,6 @@
-"""Exploratory figures of the defaulted loans, one function per figure.
+"""Figures of the defaulted loans and of LGD forecasts, one function per figure.
 
-Every function takes the table of `voc.lgd_data.read_defaults` and returns a
+The exploratory ones take the table of `voc.lgd_data.read_defaults`; all return a
 matplotlib Figure. "LGD" is the thesis target, clipped to [0, 1], unless a
 label says raw.
 """
@@ -13,7 +13,8 @@ import pandas as pd
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.figure import Figure
 
-from voc.plots.style import CATEGORICAL, INK, MUTED, TEXT_WIDTH, THESIS_STYLE
+from voc.plots.complexity import power_label
+from voc.plots.style import CATEGORICAL, INK, MUTED, TEXT_WIDTH, THESIS_STYLE, ordinal_colors
 
 BLUE, ORANGE, RED = CATEGORICAL[0], CATEGORICAL[1], "#c9302f"
 
@@ -301,3 +302,52 @@ def _readable(column: str) -> str:
     acronyms = {"ltv": "LTV", "cltv": "CLTV", "dti": "DTI", "mi": "MI", "lgd": "LGD"}
     text = " ".join(acronyms.get(w, words.get(w, w)) for w in column.lower().split("_"))
     return text[0].upper() + text[1:]
+
+
+def plot_calibration(calibration: pd.DataFrame, *, n_train: int, p: int) -> Figure:
+    """Mean realized LGD against mean forecast per forecast bin, one line per lambda.
+
+    A calibrated model lies on the diagonal.
+    """
+    frame = calibration[calibration["p"] == p]
+    colors = ordinal_colors(frame["lam"])
+    with plt.rc_context(THESIS_STYLE):
+        fig, ax = plt.subplots(figsize=(TEXT_WIDTH, 4.2))
+        ax.plot([0, 1], [0, 1], color=MUTED, linestyle=":", linewidth=1)
+        for lam, group in frame.groupby("lam"):
+            ax.plot(
+                group["forecast"],
+                group["realized"],
+                color=colors[lam],
+                marker="o",
+                markersize=4,
+                label=power_label(lam),
+            )
+        ax.set(xlim=(0, 1), ylim=(0, 1), aspect="equal")
+        ax.set_xlabel(f"Mean forecast (clipped), $N = {n_train}$, $P = {p}$")
+        ax.set_ylabel("Mean realized LGD")
+        fig.legend(title=r"Ridge penalty $\lambda$", loc="outside right center")
+    return fig
+
+
+def plot_bucket_bias(metrics: pd.DataFrame, buckets: list[str], *, n_train: int, p: int) -> Figure:
+    """Mean forecast error within groups of realized LGD, one line per lambda.
+
+    Above zero the model overstates the loss. Falling lines mean that
+    forecasts are pulled towards the average.
+    """
+    frame = metrics[metrics["p"] == p].sort_values("lam")
+    colors = ordinal_colors(frame["lam"])
+    with plt.rc_context(THESIS_STYLE):
+        fig, ax = plt.subplots()
+        for _, row in frame.iterrows():
+            values = [row[f"bias_{name}_mean"] for name in buckets]
+            label = power_label(row["lam"])
+            ax.plot(
+                buckets, values, color=colors[row["lam"]], marker="o", markersize=4, label=label
+            )
+        ax.axhline(0.0, color=MUTED, linestyle=":", linewidth=1)
+        ax.set_xlabel(f"Realized LGD, $N = {n_train}$, $P = {p}$")
+        ax.set_ylabel("Mean forecast minus realized")
+        fig.legend(title=r"Ridge penalty $\lambda$", loc="outside right center")
+    return fig
