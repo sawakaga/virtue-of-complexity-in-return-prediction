@@ -1,4 +1,4 @@
-"""Command line: `voc run <experiment>`, then `voc figures <experiment>`.
+"""Command line: `voc data`, `voc run <experiment>`, `voc figures <experiment>`.
 
 Each experiment is a config dataclass plus a run function; this module only
 translates flags into the config and prints where the results went.
@@ -12,14 +12,22 @@ from pathlib import Path
 from voc.constants import MAX_P, TRAINING_WINDOWS
 from voc.core.compute import ComputeConfig
 from voc.experiments.kmz import KMZConfig, run_kmz
+from voc.lgd_data import build_defaults_cache, propose_default_cutoff, read_defaults
 from voc.reports.intercept import write_intercept_report
 from voc.reports.kmz import write_kmz_report
+from voc.reports.lgd_eda import write_lgd_eda
 from voc.runs import create_run_dir, find_latest, find_run_dir
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="voc", description="RFF-ridge complexity experiments.")
     commands = parser.add_subparsers(required=True, metavar="command")
+
+    data = commands.add_parser("data", help="prepare a cached dataset")
+    datasets = data.add_subparsers(required=True, metavar="dataset")
+    lgd = datasets.add_parser("lgd", help="Freddie Mac defaults with their realized LGD")
+    lgd.add_argument("--data-dir", help="folder with the raw files (default: data/freddie-mac)")
+    lgd.set_defaults(handler=_data_lgd)
 
     run = commands.add_parser("run", help="fit an experiment and store its metrics")
     experiments = run.add_subparsers(required=True, metavar="experiment")
@@ -46,6 +54,11 @@ def build_parser() -> argparse.ArgumentParser:
     intercept.add_argument("--intercept-run", help="run with --intercept (default: the latest)")
     intercept.add_argument("--out-dir", default="artifacts")
     intercept.set_defaults(handler=_figures_intercept)
+
+    eda = exhibits.add_parser("lgd-eda", help="exploratory figures of the defaulted loans")
+    eda.add_argument("--data-dir", help="folder with the raw files (default: data/freddie-mac)")
+    eda.add_argument("--out-dir", default="artifacts")
+    eda.set_defaults(handler=_figures_lgd_eda)
     return parser
 
 
@@ -103,6 +116,19 @@ def _figures_intercept(args: argparse.Namespace) -> None:
     # Stored with the intercept run, which exists only for this comparison.
     for path in write_intercept_report(plain, centered, centered / "vs_no_intercept"):
         print(f"wrote {path}")
+
+
+def _data_lgd(args: argparse.Namespace) -> None:
+    path = build_defaults_cache(args.data_dir)
+    print(f"wrote {path}: {len(read_defaults(args.data_dir)):,} defaulted loans")
+
+
+def _figures_lgd_eda(args: argparse.Namespace) -> None:
+    defaults = read_defaults(args.data_dir)
+    cutoff, months = propose_default_cutoff(defaults)
+    for path in write_lgd_eda(defaults, Path(args.out_dir) / "lgd-eda"):
+        print(f"wrote {path}")
+    print(f"90% of workouts end within {months:.0f} months: keep defaults up to {cutoff}")
 
 
 def main(argv: list[str] | None = None) -> None:

@@ -477,6 +477,13 @@ def compute_realized_lgd(
     default_upb = terminal["zero_balance_removal_upb"]
     usable &= default_upb >= max(min_default_upb, np.finfo(float).tiny)
 
+    # Stored in the current layout's convention: costs positive, recoveries negative.
+    sign = 1.0 if layout == "current" else -1.0
+    signed_components = {
+        name: terminal[name] * (1.0 if name == "delinquent_accrued_interest" else sign)
+        for name in LOSS_COMPONENTS
+    }
+
     out = pd.DataFrame(
         {
             "zero_balance_code": terminal["zero_balance_code"],
@@ -485,7 +492,7 @@ def compute_realized_lgd(
             "loss": loss,
             "loss_recomputed": recomputed,
             "loss_source": np.where(disclosed.notna(), "disclosed", "recomputed"),
-            **{name: terminal[name] for name in LOSS_COMPONENTS},
+            **signed_components,
             "last_paid_date": terminal["ddlpi"],
         }
     )
