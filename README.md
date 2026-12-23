@@ -128,6 +128,52 @@ defaults = load_defaults(years=range(2005, 2010))  # one row per defaulted loan
 features = design_matrix(defaults)                 # numeric features, gaps left as NaN
 ```
 
+## LGD experiments
+
+```bash
+uv run voc data macro            # state house prices (FHFA) and unemployment (BLS)
+uv run voc data lgd              # raw files -> one cached table of defaults
+uv run voc figures lgd-eda       # exploratory figures; prints a cutoff for --last-default
+
+uv run voc run lgd --seeds 100 --workers 4                  # main result
+uv run voc run lgd --seeds 100 --workers 4 --no-intercept   # KMZ's model, then:
+uv run voc figures lgd-intercept
+uv run voc run lgd-robustness --seeds 100 --workers 4       # out of time, logit target
+uv run voc run lgd-benchmarks --seeds 100 --workers 4       # six standard models, then:
+uv run voc figures lgd-benchmarks
+```
+
+Pass the same `--last-default` to all four runs. `voc data lgd --without-macro`
+works without the macro files.
+
+- **Design.** Random 5-fold cross-validation. For each fold, N loans
+  (default 250 and 1000) are drawn from the other folds and c = P/N. Folds
+  never change; a seed draws the training loans and the random features.
+- **Target.** LGD clipped to [0, 1]. Forecasts are scored raw and clipped.
+  R² compares with the training mean.
+- **Bandwidth.** γ = `--bandwidth` / √(number of features). KMZ's γ = 2 is
+  meant for 15 predictors; with standardized loan features it makes every
+  loan look unrelated to every other, and the model can only predict the mean.
+- **Current LTV** is original LTV × (balance at default / original balance) /
+  house price growth since origination.
+- **Benchmarks** are trained and scored on the same loans as RFF-ridge and
+  tuned by 5-fold cross-validation inside the training loans. RFF-ridge
+  enters the leaderboard at the largest P with λ tuned the same way.
+
+## Thesis figures
+
+`make figures` redraws everything from the latest finished run of each
+experiment into `artifacts/report/`, as `fig_<section>_<topic>_<name>.pdf`
+and `tab_<section>_<topic>_<name>.tex`, each with a JSON holding the config
+and commit behind it. Runs that do not exist yet are listed and left out.
+Section numbers are set in `voc/reports/thesis.py`.
+
+## Final runs on a GPU
+
+Same commands with `--seeds 1000 --device cuda --workers 1`. Each run folder
+records its settings and commit (`config.json`) and its runtime and device
+(`finished.json`).
+
 ## Engineering notes
 
 - The solver takes a list of (training rows, test rows) splits
@@ -159,8 +205,8 @@ features = design_matrix(defaults)                 # numeric features, gaps left
 
 ```
 src/voc/core/         shared engine: rff, P grid, solver, compute settings
-src/voc/splits.py     train/test splits (rolling window)
-src/voc/experiments/  one module per experiment (kmz)
+src/voc/splits.py     train/test splits (rolling window, folds, out of time)
+src/voc/experiments/  one module per experiment (kmz, lgd, robustness, benchmarks)
 src/voc/plots/        figure functions and the thesis style
 src/voc/reports/      figures and tables from a stored run
 src/voc/              data, preprocess, metrics, run folders, cli

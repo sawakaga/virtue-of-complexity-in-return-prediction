@@ -1,16 +1,25 @@
-"""Run folders: artifacts/<experiment>/<run name>/, each with its config.json."""
+"""Run folders: artifacts/<experiment>/<run name>/.
+
+Each holds the config.json it was started with and, once every fit is done, a
+finished.json. Looking for "the latest run" only considers finished ones.
+"""
 
 from __future__ import annotations
 
 import json
 import subprocess
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
 from voc.data import project_root
+from voc.device import resolve_device
 
 CONFIG_FILE = "config.json"
+FINISHED_FILE = "finished.json"
 
 
 def git_commit() -> str | None:
@@ -41,18 +50,30 @@ def create_run_dir(root: Path | str, experiment: str, config, *, name: str | Non
     return run_dir
 
 
+@contextmanager
+def recorded_run(
+    root: Path | str, experiment: str, config, *, name: str | None = None
+) -> Iterator[Path]:
+    """Make a run folder and, if the body succeeds, record runtime and device."""
+    run_dir = create_run_dir(root, experiment, config, name=name)
+    start = time.perf_counter()
+    yield run_dir
+    record = {
+        "seconds": round(time.perf_counter() - start, 1),
+        "device": str(resolve_device(config.compute.device)),
+        "workers": config.compute.workers,
+    }
+    (run_dir / FINISHED_FILE).write_text(json.dumps(record, indent=2) + "\n")
+
+
 def find_run_dir(root: Path | str, experiment: str, *, name: str | None = None) -> Path:
-    """The named run, or the most recently started one."""
-    parent = Path(root) / experiment
-    if name is not None:
-        run_dir = parent / name
-        if not (run_dir / CONFIG_FILE).exists():
-            raise FileNotFoundError(f"no run named {name!r} under {parent}")
-        return run_dir
-    configs = list(parent.glob(f"*/{CONFIG_FILE}"))
-    if not configs:
-        raise FileNotFoundError(f"no runs under {parent}; start one with `voc run {experiment}`")
-    return max(configs, key=lambda path: path.stat().st_mtime).parent
+    """The named run (finished or not), or the most recently started finished one."""
+    if name is None:
+        return find_latest(root, experiment)
+    run_dir = Path(root) / experiment / name
+    if not (run_dir / CONFIG_FILE).exists():
+        raise FileNotFoundError(f"no run named {name!r} under {run_dir.parent}")
+    return run_dir
 
 
 def read_config(run_dir: Path) -> dict:
@@ -61,12 +82,15 @@ def read_config(run_dir: Path) -> dict:
 
 
 def find_latest(root: Path | str, experiment: str, **settings) -> Path:
-    """The most recently started run whose config has these settings."""
-    configs = sorted(
-        (Path(root) / experiment).glob(f"*/{CONFIG_FILE}"), key=lambda path: path.stat().st_mtime
-    )
-    for path in reversed(configs):
-        config = read_config(path.parent)
+    """The most recently started finished run whose config has these settings."""
+    parent = Path(root) / experiment
+    finished = [path.parent for path in parent.glob(f"*/{FINISHED_FILE}")]
+    finished.sort(key=lambda run_dir: (run_dir / CONFIG_FILE).stat().st_mtime, reverse=True)
+    for run_dir in finished:
+        config = read_config(run_dir)
         if all(config.get(key) == value for key, value in settings.items()):
-            return path.parent
-    raise FileNotFoundError(f"no {experiment} run with {settings} under {Path(root) / experiment}")
+            return run_dir
+    wanted = f" with {settings}" if settings else ""
+    raise FileNotFoundError(
+        f"no finished {experiment} run{wanted} under {parent}; start one with `voc run {experiment}`"
+    )

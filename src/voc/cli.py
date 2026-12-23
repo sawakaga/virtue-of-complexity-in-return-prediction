@@ -1,4 +1,4 @@
-"""Command line: `voc data`, `voc run <experiment>`, `voc figures <experiment>`.
+"""Command line: `voc data`, `voc run`, `voc figures`, `voc report`.
 
 Each experiment is a config dataclass plus a run function; this module only
 translates flags into the config and prints where the results went.
@@ -27,7 +27,8 @@ from voc.reports.lgd import write_lgd_intercept_report, write_lgd_report
 from voc.reports.lgd_benchmarks import write_lgd_benchmark_report
 from voc.reports.lgd_eda import write_lgd_eda
 from voc.reports.lgd_robustness import write_lgd_robustness_report
-from voc.runs import create_run_dir, find_latest, find_run_dir
+from voc.reports.thesis import REPORT_FOLDER, write_thesis_report
+from voc.runs import find_latest, find_run_dir, recorded_run
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -120,6 +121,13 @@ def build_parser() -> argparse.ArgumentParser:
     eda.add_argument("--data-dir", help="folder with the raw files (default: data/freddie-mac)")
     eda.add_argument("--out-dir", default="artifacts")
     eda.set_defaults(handler=_figures_lgd_eda)
+
+    report = commands.add_parser(
+        "report", help="every thesis figure and table from the latest runs"
+    )
+    report.add_argument("--data-dir", help="folder with the raw files (default: data/freddie-mac)")
+    report.add_argument("--out-dir", default="artifacts")
+    report.set_defaults(handler=_report)
     return parser
 
 
@@ -182,15 +190,17 @@ def _run_kmz(args: argparse.Namespace) -> None:
         save_predictions=args.save_predictions,
         compute=_compute_config(args),
     )
-    run_dir = create_run_dir(args.out_dir, "kmz", config, name=args.run_name)
-    for path in run_kmz(config, run_dir):
+    with recorded_run(args.out_dir, "kmz", config, name=args.run_name) as run_dir:
+        written = run_kmz(config, run_dir)
+    for path in written:
         print(f"wrote {path}")
 
 
 def _run_lgd(args: argparse.Namespace) -> None:
     config = _lgd_config(args, intercept=not args.no_intercept)
-    run_dir = create_run_dir(args.out_dir, "lgd", config, name=args.run_name)
-    for path in run_lgd(config, run_dir) + write_lgd_report(run_dir):
+    with recorded_run(args.out_dir, "lgd", config, name=args.run_name) as run_dir:
+        written = run_lgd(config, run_dir)
+    for path in written + write_lgd_report(run_dir):
         print(f"wrote {path}")
 
 
@@ -199,17 +209,18 @@ def _run_lgd_robustness(args: argparse.Namespace) -> None:
     cutoff = args.cutoff or median_default_date(config)
     variants = robustness_variants(config, cutoff=cutoff)
     # The out-of-time config is the one that also records the cutoff.
-    run_dir = create_run_dir(
+    with recorded_run(
         args.out_dir, "lgd-robustness", variants["out_of_time"], name=args.run_name
-    )
-    for path in run_lgd_robustness(variants, run_dir) + write_lgd_robustness_report(run_dir):
+    ) as run_dir:
+        written = run_lgd_robustness(variants, run_dir)
+    for path in written + write_lgd_robustness_report(run_dir):
         print(f"wrote {path}")
 
 
 def _run_lgd_benchmarks(args: argparse.Namespace) -> None:
     config = _lgd_config(args)
-    run_dir = create_run_dir(args.out_dir, "lgd-benchmarks", config, name=args.run_name)
-    written = run_lgd_benchmarks(config, run_dir)
+    with recorded_run(args.out_dir, "lgd-benchmarks", config, name=args.run_name) as run_dir:
+        written = run_lgd_benchmarks(config, run_dir)
     for path in written + write_lgd_benchmark_report(run_dir, curve_run=None):
         print(f"wrote {path}")
     print("draw the figures with `voc figures lgd-benchmarks`")
@@ -284,6 +295,13 @@ def _figures_lgd_eda(args: argparse.Namespace) -> None:
     for path in write_lgd_eda(defaults, Path(args.out_dir) / "lgd-eda"):
         print(f"wrote {path}")
     print(f"90% of workouts end within {months:.0f} months: keep defaults up to {cutoff}")
+
+
+def _report(args: argparse.Namespace) -> None:
+    written, missing = write_thesis_report(Path(args.out_dir), data_dir=args.data_dir)
+    print(f"wrote {len(written)} figures and tables to {Path(args.out_dir) / REPORT_FOLDER}")
+    for title, reason in missing.items():
+        print(f"left out: {title} ({reason})")
 
 
 def main(argv: list[str] | None = None) -> None:
