@@ -13,6 +13,7 @@ from voc.constants import MAX_P, TRAINING_WINDOWS
 from voc.core.compute import ComputeConfig
 from voc.experiments.kmz import KMZConfig, run_kmz
 from voc.lgd_data import build_defaults_cache, propose_default_cutoff, read_defaults
+from voc.macro import download_macro
 from voc.reports.intercept import write_intercept_report
 from voc.reports.kmz import write_kmz_report
 from voc.reports.lgd_eda import write_lgd_eda
@@ -27,7 +28,12 @@ def build_parser() -> argparse.ArgumentParser:
     datasets = data.add_subparsers(required=True, metavar="dataset")
     lgd = datasets.add_parser("lgd", help="Freddie Mac defaults with their realized LGD")
     lgd.add_argument("--data-dir", help="folder with the raw files (default: data/freddie-mac)")
+    lgd.add_argument("--macro-dir", help="folder with the macro files (default: data/macro)")
+    lgd.add_argument("--without-macro", action="store_true", help="leave the macro variables out")
     lgd.set_defaults(handler=_data_lgd)
+    macro = datasets.add_parser("macro", help="download state house prices and unemployment")
+    macro.add_argument("--macro-dir", help="where to store them (default: data/macro)")
+    macro.set_defaults(handler=_data_macro)
 
     run = commands.add_parser("run", help="fit an experiment and store its metrics")
     experiments = run.add_subparsers(required=True, metavar="experiment")
@@ -119,8 +125,15 @@ def _figures_intercept(args: argparse.Namespace) -> None:
 
 
 def _data_lgd(args: argparse.Namespace) -> None:
-    path = build_defaults_cache(args.data_dir)
+    path = build_defaults_cache(
+        args.data_dir, macro_dir=args.macro_dir, with_macro=not args.without_macro
+    )
     print(f"wrote {path}: {len(read_defaults(args.data_dir)):,} defaulted loans")
+
+
+def _data_macro(args: argparse.Namespace) -> None:
+    for path in download_macro(args.macro_dir):
+        print(f"wrote {path}")
 
 
 def _figures_lgd_eda(args: argparse.Namespace) -> None:

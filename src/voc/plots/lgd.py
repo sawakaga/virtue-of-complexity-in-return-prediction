@@ -34,6 +34,12 @@ DRIVERS = {
     "orig_interest_rate": ("Original interest rate (%)", 1.0),
 }
 
+MACRO_DRIVERS = {
+    "current_ltv": ("Current LTV at default (%)", 1.0),
+    "hpi_change": ("House price change (%)", 1.0),
+    "unemployment_at_default": ("Unemployment at default (%)", 1.0),
+}
+
 # Most loans have no mortgage insurance, so quantiles cannot separate them.
 FIXED_BINS = {"mi_pct": [-1.0, 0.0, 15.0, 25.0, 100.0]}
 
@@ -285,7 +291,13 @@ def plot_missingness(features: pd.DataFrame) -> Figure:
 
 def _readable(column: str) -> str:
     """Column name as a short label: orig_upb becomes "Original balance"."""
-    words = {"orig": "original", "upb": "balance", "pct": "%", "num": "number of"}
+    words = {
+        "orig": "original",
+        "upb": "balance",
+        "pct": "%",
+        "num": "number of",
+        "hpi": "house price",
+    }
     acronyms = {"ltv": "LTV", "cltv": "CLTV", "dti": "DTI", "mi": "MI", "lgd": "LGD"}
     text = " ".join(acronyms.get(w, words.get(w, w)) for w in column.lower().split("_"))
     return text[0].upper() + text[1:]

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from voc.freddie import DEFAULT_NUMERIC_FEATURES, ORIGINATION_NUMERIC_FEATURES, design_matrix
+from voc.freddie import MACRO_FEATURES, design_matrix, numeric_features
 from voc.lgd_data import propose_default_cutoff
 from voc.plots import lgd as plots
 from voc.plots.style import save_figure
@@ -40,7 +40,7 @@ def descriptive_statistics(defaults: pd.DataFrame) -> pd.DataFrame:
 
 def write_lgd_eda(defaults: pd.DataFrame, out_dir: Path) -> list[Path]:
     """All exploratory figures (PDF) and the descriptive table (CSV and LaTeX)."""
-    features = design_matrix(defaults)[ORIGINATION_NUMERIC_FEATURES + DEFAULT_NUMERIC_FEATURES]
+    features = design_matrix(defaults)[numeric_features(defaults)]
     cutoff, _ = propose_default_cutoff(defaults)
     resolution_year = (defaults["resolution_date"] // 100).astype(int)
     figures = {
@@ -59,6 +59,8 @@ def write_lgd_eda(defaults: pd.DataFrame, out_dir: Path) -> list[Path]:
         "correlations": plots.plot_correlations(features, plots.target(defaults)),
         "missingness": plots.plot_missingness(features),
     }
+    if set(MACRO_FEATURES) <= set(defaults.columns):
+        figures["lgd_macro_drivers"] = plots.plot_lgd_drivers(defaults, plots.MACRO_DRIVERS)
     written = [save_figure(fig, out_dir / "figures" / f"{n}.pdf") for n, fig in figures.items()]
 
     tables = out_dir / "tables"

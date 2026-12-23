@@ -212,6 +212,9 @@ DEFAULT_NUMERIC_FEATURES = [
     "log_upb_at_default",
 ]
 
+# Added to the table by voc.macro.add_macro; optional.
+MACRO_FEATURES = ["current_ltv", "hpi_change", "unemployment_at_default"]
+
 # A loan is in default once three instalments are unpaid (90 days past due).
 MONTHS_UNPAID_AT_DEFAULT = 3
 
@@ -576,12 +579,18 @@ def load_defaults(
     return table.iloc[np.lexsort((table.index.to_numpy(), table["resolution_date"].to_numpy()))]
 
 
+def numeric_features(defaults: pd.DataFrame) -> list[str]:
+    """Names of the numeric features this table can provide."""
+    macro = [column for column in MACRO_FEATURES if column in defaults]
+    return ORIGINATION_NUMERIC_FEATURES + DEFAULT_NUMERIC_FEATURES + macro
+
+
 def design_matrix(defaults: pd.DataFrame) -> pd.DataFrame:
     """Model features of defaulted loans, float64, all known at the default date.
 
     Origination numerics, one-hot origination categoricals (a fixed level
-    list, so every sample gets the same columns), the at-default state and
-    the vintage. Numeric gaps stay NaN and get a `<column>_missing` flag;
+    list, so every sample gets the same columns), the at-default state, the
+    macro variables if the table has them, and the vintage. Numeric gaps stay NaN and get a `<column>_missing` flag;
     filling them needs training-sample statistics, so it belongs to the
     experiment, not here.
     """
@@ -589,7 +598,7 @@ def design_matrix(defaults: pd.DataFrame) -> pd.DataFrame:
         log_orig_upb=_log_positive(defaults["orig_upb"]),
         log_upb_at_default=_log_positive(defaults["upb_at_default"]),
     )
-    features = source[ORIGINATION_NUMERIC_FEATURES + DEFAULT_NUMERIC_FEATURES].astype(np.float64)
+    features = source[numeric_features(defaults)].astype(np.float64)
     for column in list(features.columns):
         if features[column].isna().any():
             features[f"{column}_missing"] = features[column].isna().astype(np.float64)

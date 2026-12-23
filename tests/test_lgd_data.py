@@ -17,7 +17,7 @@ def test_cache_round_trips_to_the_loader_output_exactly(tmp_path):
     write_vintage(tmp_path, 2006, "current")
     write_vintage(tmp_path, 2007, "legacy")
 
-    main(["data", "lgd", "--data-dir", str(tmp_path)])
+    main(["data", "lgd", "--data-dir", str(tmp_path), "--without-macro"])
 
     pd.testing.assert_frame_equal(read_defaults(tmp_path), load_defaults(tmp_path))
 
@@ -85,7 +85,7 @@ def test_cache_command_and_eda_command_run_end_to_end(tmp_path):
     raw.mkdir()
     for year in range(1999, 2016):
         write_vintage(raw, year, "current")
-    build_defaults_cache(raw)
+    build_defaults_cache(raw, with_macro=False)
     main(["figures", "lgd-eda", "--data-dir", str(raw), "--out-dir", str(tmp_path / "out")])
 
     assert (tmp_path / "out" / "lgd-eda" / "figures" / "loss_waterfall.pdf").exists()

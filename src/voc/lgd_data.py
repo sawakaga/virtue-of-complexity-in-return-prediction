@@ -12,21 +12,30 @@ from pathlib import Path
 import pandas as pd
 
 from voc.freddie import add_months, load_defaults, resolve_freddie_dir
+from voc.macro import add_macro, read_macro
 
 CACHE_FILE = Path("processed") / "defaults.parquet"
 
 
-def build_defaults_cache(data_dir: Path | str | None = None) -> Path:
+def build_defaults_cache(
+    data_dir: Path | str | None = None,
+    *,
+    macro_dir: Path | str | None = None,
+    with_macro: bool = True,
+) -> Path:
     """Read the raw files once and store one row per defaulted loan."""
     path = resolve_freddie_dir(data_dir) / CACHE_FILE
+    macro = read_macro(macro_dir) if with_macro else None  # fail before the slow part
     defaults = load_defaults(data_dir)
+    if macro is not None:
+        defaults = add_macro(defaults, *macro)
     path.parent.mkdir(exist_ok=True)
     defaults.to_parquet(path)
     return path
 
 
 def read_defaults(data_dir: Path | str | None = None) -> pd.DataFrame:
-    """The cached defaults, exactly as `load_defaults` returned them."""
+    """The cached defaults, exactly as they were built."""
     path = resolve_freddie_dir(data_dir) / CACHE_FILE
     if not path.exists():
         raise FileNotFoundError(f"{path} does not exist yet; run `voc data lgd` first")
