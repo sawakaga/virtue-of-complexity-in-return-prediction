@@ -72,6 +72,62 @@ intercept comparison goes to `vs_no_intercept/` inside the intercept run.
 Development: `make test`, `make lint`, `make bench` (cross-device solver
 benchmark).
 
+## Freddie Mac loan-level data (LGD)
+
+`voc.freddie` loads the Freddie Mac Single-Family Loan-Level Dataset
+(SFLLD) **sample** files, computes realized loss given default for loans
+that ended in a credit event, and returns one row per defaulted loan.
+
+**Getting the files.** Download needs a free Clarity Data Intelligence
+login (Freddie Mac's [SFLLD page](https://freddiemac.com/research/datasets/sf-loanlevel-dataset)
+→ Access Historical Data). The terms forbid redistribution, so the files
+are never committed: `data/freddie-mac/` is gitignored.
+
+**Where to put them.** Unzip each `sample_YYYY.zip` under
+`data/freddie-mac/`; the loader searches recursively, so the unzipped
+folders can stay as they are:
+
+```
+data/freddie-mac/
+  sample_2006/sample_orig_2006.txt
+  sample_2006/sample_perf_2006.txt   # older downloads: sample_svcg_2006.txt
+  sample_2007/...
+```
+
+The Full Standard Dataset files (`historical_data_YYYYQn.txt` with
+`historical_data_time_YYYYQn.txt`) are found the same way; each
+performance file is read in chunks, keeping only loans that end in a
+credit event, so memory scales with defaults rather than file size.
+
+Both the current layout (User Guide Release 48: origination 31 fields,
+performance 35) and the older one (32 and 32) are read; the layout is
+detected from the field count, and an unknown count fails loudly.
+
+**LGD definition.** Credit events are Zero Balance Codes 02 (third-party
+sale), 03 (short sale / charge-off), 09 (REO disposition) and 15 (whole
+loan sale). LGD = Actual Loss / Zero Balance Removal UPB. The disclosed
+Actual Loss is used when present; otherwise it is recomputed from its
+components with the layout's sign convention. Loans with a defect
+settlement, or disposed too recently to have proceeds disclosed, are
+dropped, as are the few with a default UPB under $1,000 (their LGD
+explodes). LGD is otherwise left uncapped.
+
+On the Release 48 samples (1999–2026 vintages) this gives 19,669
+defaults with LGD, median 0.45, and the recomputed loss matches the
+disclosed Actual Loss on every loan.
+
+**Default date.** A loan defaults when three instalments are unpaid: three
+months after its last paid instalment (DDLPI), or at resolution if that
+comes first. Loan age, balance, rate and modification status are read at
+that month. Nothing that happens during the workout is a feature.
+
+```python
+from voc.freddie import design_matrix, load_defaults
+
+defaults = load_defaults(years=range(2005, 2010))  # one row per defaulted loan
+features = design_matrix(defaults)                 # numeric features, gaps left as NaN
+```
+
 ## Engineering notes
 
 - The solver takes a list of (training rows, test rows) splits
@@ -110,6 +166,7 @@ src/voc/reports/      figures and tables from a stored run
 src/voc/              data, preprocess, metrics, run folders, cli
 tests/                pytest suite incl. GYdata.mat parity fixtures
 data/                 Goyal-Welch raw data (decimal-comma CSV) + Fama-French factors
+data/freddie-mac/     SFLLD sample files (download yourself; gitignored)
 scripts/bench.py      cross-device benchmark
 archive/              earlier exploratory implementations
 ```

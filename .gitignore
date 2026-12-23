@@ -78,3 +78,6 @@ artifacts/
 
 # Git worktrees
 .worktrees/
+
+# Freddie Mac SFLLD files (licensed, never committed)
+data/freddie-mac/
